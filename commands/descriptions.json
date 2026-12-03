@@ -1,0 +1,14 @@
+[
+  {
+    "name": "Dedication - Play",
+    "script": "play.sh",
+    "args": [
+      { "name": "Repeat", "description": "Repeat until stopped", "type": "bool", "default": "false" }
+    ]
+  },
+  {
+    "name": "Dedication - Stop",
+    "script": "stop.sh",
+    "args": []
+  }
+]

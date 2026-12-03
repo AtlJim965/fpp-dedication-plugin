@@ -1,0 +1,113 @@
+<?php
+$dedPlugin = 'fpp-dedication-plugin';
+$dedLayouts = array(
+    'Block stays centered (bigger text)' => 'block',
+    'Typing line stays centered' => 'center'
+);
+?>
+<div class="container-fluid px-0">
+    <fieldset class="border rounded p-2">
+        <legend>Dedication Text</legend>
+        <p class="text-body-secondary mb-2">A line break starts a new line on the matrix. A blank line starts a new screen.</p>
+        <textarea id="dedicationText" class="form-control font-monospace" rows="10" maxlength="20000"></textarea>
+        <div class="d-flex flex-wrap gap-2 mt-2">
+            <button type="button" class="buttons btn-success" onclick="dedicationSave();">Save Text</button>
+            <button type="button" class="buttons" onclick="dedicationCommand('Dedication - Play', ['false']);">Play Now</button>
+            <button type="button" class="buttons" onclick="dedicationCommand('Dedication - Stop', []);">Stop</button>
+        </div>
+        <div id="dedicationStatus" class="small text-body-secondary mt-2"></div>
+    </fieldset>
+
+    <fieldset class="border rounded p-2 mt-2">
+        <legend>Display Settings</legend>
+        <p class="text-body-secondary mb-2">Changes apply the next time the dedication plays.</p>
+        <div class="row g-2 align-items-center">
+            <div class="col-12 col-md-4">Overlay model name</div>
+            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('ModelName', 0, 0, 64, 32, $dedPlugin, 'LED Panels'); ?></div>
+
+            <div class="col-12 col-md-4">Layout</div>
+            <div class="col-12 col-md-8"><?php PrintSettingSelect('Layout', 'Anchor', 0, 0, 'block', $dedLayouts, $dedPlugin); ?></div>
+
+            <div class="col-12 col-md-4">Lines per screen</div>
+            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('MaxLines', 0, 0, 2, 4, $dedPlugin, '3', '', '', 'number'); ?></div>
+
+            <div class="col-12 col-md-4">Font size in pixels (0 = largest that fits)</div>
+            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('FontSize', 0, 0, 3, 4, $dedPlugin, '0', '', '', 'number'); ?></div>
+
+            <div class="col-12 col-md-4">Line colors (repeat in this order)</div>
+            <div class="col-12 col-md-8 d-flex flex-wrap gap-2">
+                <?php PrintSettingTextSaved('Color1', 0, 0, 7, 7, $dedPlugin, '#ff0000', '', '', 'color'); ?>
+                <?php PrintSettingTextSaved('Color2', 0, 0, 7, 7, $dedPlugin, '#ffffff', '', '', 'color'); ?>
+                <?php PrintSettingTextSaved('Color3', 0, 0, 7, 7, $dedPlugin, '#00c800', '', '', 'color'); ?>
+            </div>
+
+            <div class="col-12 col-md-4">Typing speed (ms per character)</div>
+            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('CharDelayMs', 0, 0, 4, 6, $dedPlugin, '60', '', '', 'number'); ?></div>
+
+            <div class="col-12 col-md-4">Slide-up time (ms)</div>
+            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('ScrollMs', 0, 0, 4, 6, $dedPlugin, '350', '', '', 'number'); ?></div>
+
+            <div class="col-12 col-md-4">Reading pause (seconds)</div>
+            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('PagePauseSec', 0, 0, 3, 6, $dedPlugin, '5', '', '', 'number'); ?></div>
+
+            <div class="col-12 col-md-4">Blank time between screens (ms)</div>
+            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('ClearPauseMs', 0, 0, 5, 6, $dedPlugin, '600', '', '', 'number'); ?></div>
+        </div>
+    </fieldset>
+</div>
+
+<script>
+var dedicationAjax = 'plugin.php?plugin=fpp-dedication-plugin&page=ajax.php&nopage=1';
+
+function dedicationShowStatus(d) {
+    var parts = [];
+    parts.push(d.running ? 'Playing now.' : 'Not playing.');
+    if (d.lastRunSeconds !== null && d.lastRunSeconds !== undefined) {
+        parts.push('Last full play took ' + d.lastRunSeconds + ' seconds (' + d.screens +
+            ' screens). Use at least that long for a playlist Pause after "Dedication - Play".');
+    }
+    $('#dedicationStatus').text(parts.join(' '));
+}
+
+function dedicationLoad(withText) {
+    $.get(dedicationAjax + '&action=load', function (d) {
+        if (withText) {
+            $('#dedicationText').val(d.text);
+        }
+        dedicationShowStatus(d);
+    }, 'json');
+}
+
+function dedicationSave() {
+    $.post(dedicationAjax + '&action=save', { text: $('#dedicationText').val() }, function (d) {
+        if (d.ok) {
+            $.jGrowl('Dedication text saved', { themeState: 'success' });
+        } else {
+            $.jGrowl(d.error || 'Save failed', { themeState: 'danger' });
+        }
+    }, 'json').fail(function () {
+        $.jGrowl('Save failed', { themeState: 'danger' });
+    });
+}
+
+function dedicationCommand(name, args) {
+    $.ajax({
+        url: 'api/command/' + encodeURIComponent(name),
+        type: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify(args),
+        success: function () {
+            $.jGrowl(name + ' sent', { themeState: 'success' });
+            setTimeout(function () { dedicationLoad(false); }, 1500);
+        },
+        error: function () {
+            $.jGrowl(name + ' failed. If you just installed the plugin, restart FPPD first.', { themeState: 'danger' });
+        }
+    });
+}
+
+$(function () {
+    dedicationLoad(true);
+    setInterval(function () { dedicationLoad(false); }, 5000);
+});
+</script>

@@ -1,16 +1,23 @@
 #!/bin/bash
+# fpp-dedication-plugin install script (runs as root; safe to run repeatedly)
+
+. ${FPPDIR}/scripts/common
 PLUGIN_DIR="$(dirname "$(dirname "$(readlink -f "$0")")")"
-MEDIA=/home/fpp/media
+DATA_DIR="${MEDIADIR}/plugindata/fpp-dedication-plugin"
 
-# Playlist "Script" entry launcher
-sed "s|__PLUGIN_DIR__|$PLUGIN_DIR|" "$PLUGIN_DIR/scripts/Dedication.sh" > "$MEDIA/scripts/Dedication.sh"
-chmod +x "$MEDIA/scripts/Dedication.sh" "$PLUGIN_DIR/dedication.py"
+chmod +x "${PLUGIN_DIR}/dedication.py" "${PLUGIN_DIR}"/commands/*.sh "${PLUGIN_DIR}"/scripts/*.sh
 
-# Config and text are kept outside the plugin so updates don't overwrite them
-[ -f "$MEDIA/config/dedication.json" ] || cp "$PLUGIN_DIR/dedication.json" "$MEDIA/config/dedication.json"
-[ -f "$MEDIA/upload/dedication.txt" ] || cp "$PLUGIN_DIR/dedication.txt" "$MEDIA/upload/dedication.txt"
-chown fpp:fpp "$MEDIA/scripts/Dedication.sh" "$MEDIA/config/dedication.json" "$MEDIA/upload/dedication.txt" 2>/dev/null
+# The dedication text lives in plugindata so updates and reinstalls keep it
+mkdir -p "${DATA_DIR}"
+[ -f "${DATA_DIR}/dedication.txt" ] || cp "${PLUGIN_DIR}/dedication.txt" "${DATA_DIR}/dedication.txt"
+chown -R fpp:fpp "${DATA_DIR}"
 
-# Dependencies
-python3 -c "import PIL" 2>/dev/null || { sudo apt-get update && sudo apt-get install -y python3-pil; }
-[ -f /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf ] || sudo apt-get install -y fonts-dejavu-core
+# FPP 9 and older ignore pluginInfo.json "dependencies"; install the same
+# Debian packages here, guarded so it's a no-op when they're already present.
+python3 -c "import PIL" 2>/dev/null || apt-get install -y python3-pil
+[ -f /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf ] || apt-get install -y fonts-dejavu-core
+
+# commands/descriptions.json is only read when fppd starts, and this plugin
+# has no callbacks script, so ask for a restart to register the commands.
+setSetting restartFlag 1
+exit 0

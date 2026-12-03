@@ -1,180 +1,272 @@
 #!/usr/bin/env python3
 """
 fpp-dedication-plugin
-Types a text file onto an FPP Pixel Overlay Model, three lines at a time:
-  - each line is typed left to right, wrapping on whole words
-  - when a line is full, earlier lines slide up one line and typing
-    continues on the next line
-  - after max_lines lines: pause, clear, continue with the rest of the file
-Text file formatting:
-  - a single line break in the file forces a new line on the matrix
-  - a blank line forces a new screen
+
+Types a text file onto an FPP Pixel Overlay Model, a few lines at a time:
+  - each line is typed letter by letter, left to right, wrapping on whole words
+  - when a line is full, earlier lines slide up one line and typing continues
+  - after MaxLines lines: pause to read, clear, continue with the rest of the file
+Text file formatting: a line break forces a new line, a blank line forces a new screen.
+
+Started by the "Dedication - Play" FPP Command (commands/play.sh); settings come
+from the plugin's settings page (config/plugin.fpp-dedication-plugin) and the
+text from plugindata/fpp-dedication-plugin/dedication.txt.
 """
-import argparse, fcntl, json, mmap, os, signal, sys, time
-import urllib.parse, urllib.request
+import argparse, fcntl, http.client, json, logging, logging.handlers, os, re
+import signal, socket, sys, time, urllib.parse
 from PIL import Image, ImageDraw, ImageFont
 
-MEDIA = "/home/fpp/media"
-PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
-CONFIG_FILE = os.path.join(MEDIA, "config", "dedication.json")
+REPO = "fpp-dedication-plugin"
+MEDIADIR = os.environ.get("MEDIADIR", "/home/fpp/media")
+LOGDIR = os.environ.get("LOGDIR", os.path.join(MEDIADIR, "logs"))
+CONFIG_FILE = os.path.join(MEDIADIR, "config", "plugin." + REPO)
+DATA_DIR = os.path.join(MEDIADIR, "plugindata", REPO)
+TEXT_FILE = os.path.join(DATA_DIR, "dedication.txt")
+PID_FILE = os.path.join(DATA_DIR, "dedication.pid")
+STATUS_FILE = os.path.join(DATA_DIR, "status.json")
+FONT_FILE = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 DEFAULTS = {
-    "model": "LED Panels",
-    "width": 192,
-    "height": 64,
-    "text_file": os.path.join(MEDIA, "upload", "dedication.txt"),
-    "font": "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-    "font_size": 0,            # 0 = largest size that fits max_lines
-    "line_spacing": 1,         # extra pixels between lines
-    "max_lines": 3,
-    "anchor": "block",         # "center": typing row stays at vertical center
-                               # "block":  the whole block stays centered
-    "margin": 2,               # left/right margin in pixels
-    "line_colors": [[255, 0, 0], [255, 255, 255], [0, 200, 0]],
-    "background": [0, 0, 0],
-    "char_delay": 0.06,        # seconds per typed character
-    "scroll_time": 0.35,       # seconds for the slide-up
-    "page_pause": 5.0,         # seconds to read a full screen
-    "clear_pause": 0.6,        # seconds of blank screen between screens
-    "fps": 40,
-    "overlay_state": 1,        # 1 = Enabled (opaque), 3 = transparent RGB
-    "shm_path": ""             # blank = /dev/shm/FPP-Model-Data-<model_with_underscores>
+    "ModelName": "LED Panels",
+    "Anchor": "block",         # block: whole block centered; center: typing line centered
+    "MaxLines": "3",
+    "FontSize": "0",           # 0 = largest size that fits
+    "LineSpacing": "1",
+    "Margin": "2",
+    "Color1": "#ff0000",
+    "Color2": "#ffffff",
+    "Color3": "#00c800",
+    "CharDelayMs": "60",
+    "ScrollMs": "350",
+    "PagePauseSec": "5",
+    "ClearPauseMs": "600",
 }
 
+log = logging.getLogger(REPO)
 stop = False
+
+
 def _on_signal(sig, frame):
     global stop
     stop = True
 
-def load_config():
-    cfg = dict(DEFAULTS)
-    if os.path.exists(CONFIG_FILE):
-        with open(CONFIG_FILE) as f:
-            cfg.update(json.load(f))
-    return cfg
 
-# ---------- FPP overlay output ----------
+def setup_logging():
+    os.makedirs(LOGDIR, exist_ok=True)
+    h = logging.handlers.WatchedFileHandler(os.path.join(LOGDIR, "plugin-%s.log" % REPO))
+    h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    log.addHandler(h)
+    log.setLevel(logging.INFO)
+
+
+# ---------- settings ----------
+def load_settings():
+    s = dict(DEFAULTS)
+    try:
+        with open(CONFIG_FILE, encoding="utf-8") as f:
+            for line in f:
+                m = re.match(r'\s*([A-Za-z0-9_]+)\s*=\s*"?(.*?)"?\s*$', line)
+                if m and m.group(1) in s:
+                    s[m.group(1)] = m.group(2)
+    except FileNotFoundError:
+        pass
+    return s
+
+
+def num(s, key, lo, hi, cast=float):
+    """Settings are user input: validate where they're used."""
+    try:
+        v = cast(s[key])
+    except (TypeError, ValueError):
+        v = cast(DEFAULTS[key])
+    return max(lo, min(hi, v))
+
+
+def color(value, fallback):
+    m = re.fullmatch(r"#?([0-9a-fA-F]{6})", value.strip())
+    h = m.group(1) if m else fallback.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+# ---------- FPP overlay output (HTTP API only) ----------
 class Overlay:
-    def __init__(self, cfg, dry_run=False):
-        self.cfg, self.dry = cfg, dry_run
-        self.size = cfg["width"] * cfg["height"] * 3
-        self.mm = None
-        if dry_run:
+    def __init__(self, model, preview=None):
+        self.model = model
+        self.path = "/api/overlays/model/" + urllib.parse.quote(model, safe="")
+        self.preview = preview
+        self.conn = None
+        self.width = self.height = None
+        self.shm = None     # fallback for FPP versions without the bulk data API
+
+    def _request(self, method, path, body=None, ctype="application/json"):
+        for attempt in (1, 2):
+            try:
+                if self.conn is None:
+                    self.conn = http.client.HTTPConnection("localhost", 80, timeout=5)
+                    self.conn.connect()
+                    # one small request per frame: don't let Nagle delay them
+                    self.conn.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                headers = {"Content-Type": ctype} if body is not None else {}
+                self.conn.request(method, path, body=body, headers=headers)
+                r = self.conn.getresponse()
+                return r.status, r.read()
+            except (OSError, http.client.HTTPException):
+                self.conn = None
+                if attempt == 2:
+                    raise
+
+    def open(self):
+        if self.preview:
+            self.width, self.height = self.preview
             return
-        path = cfg["shm_path"] or "/dev/shm/FPP-Model-Data-" + cfg["model"].replace(" ", "_")
-        if not os.path.exists(path):
-            sys.exit(f"Overlay buffer not found: {path} (check model name / shm_path)")
-        self.fd = open(path, "r+b")
-        self.mm = mmap.mmap(self.fd.fileno(), 0)
-        if len(self.mm) < self.size:
-            sys.exit(f"Buffer {path} is {len(self.mm)} bytes, expected {self.size}; check width/height")
+        status, body = self._request("GET", self.path)
+        if status != 200:
+            raise RuntimeError("Overlay model '%s' not found (HTTP %d). Check the model name in "
+                               "the Dedication settings." % (self.model, status))
+        info = json.loads(body)
+        self.width, self.height = int(info["width"]), int(info["height"])
 
     def state(self, value):
-        if self.dry:
+        if self.preview:
             return
-        model = urllib.parse.quote(self.cfg["model"])
-        req = urllib.request.Request(
-            f"http://localhost/api/overlays/model/{model}/state",
-            data=json.dumps({"State": value}).encode(), method="PUT",
-            headers={"Content-Type": "application/json"})
         try:
-            urllib.request.urlopen(req, timeout=3).read()
+            self._request("PUT", self.path + "/state", json.dumps({"State": value}))
         except Exception as e:
-            print(f"Warning: could not set overlay state: {e}", file=sys.stderr)
+            log.warning("Could not set overlay state: %s", e)
 
     def show(self, img):
-        if self.mm:
-            self.mm.seek(0)
-            self.mm.write(img.tobytes())
+        if self.preview:
+            return
+        data = img.tobytes()
+        if self.shm is None:
+            status, body = self._request("PUT", self.path + "/data", data,
+                                         "application/octet-stream")
+            if status == 200:
+                return
+            if status not in (400, 404, 405, 501) or not self._open_shm():
+                raise RuntimeError("Overlay data write failed (HTTP %d): %s"
+                                   % (status, body[:200].decode("utf-8", "replace")))
+            log.info("Bulk overlay data API not available; using the overlay's shared memory buffer")
+        self.shm.seek(0)
+        self.shm.write(data)
 
-    def close(self):
-        if self.mm:
-            self.mm.close(); self.fd.close()
+    def _open_shm(self):
+        """Older FPP: write the model's shared-memory buffer, FPP's interface for
+        external overlay clients on the player itself."""
+        import mmap
+        path = "/dev/shm/FPP-Model-Data-" + self.model.replace("/", "_")
+        try:
+            with open(path, "r+b") as f:
+                self.shm = mmap.mmap(f.fileno(), 0)
+        except OSError as e:
+            log.error("No overlay data API and no shared memory buffer at %s: %s", path, e)
+            return False
+        if len(self.shm) < self.width * self.height * 3:
+            log.error("Shared memory buffer %s is smaller than the model", path)
+            self.shm = None
+            return False
+        return True
+
 
 # ---------- text layout ----------
-def text_w(font, s):
-    return font.getlength(s)
-
 def line_h(font, spacing):
     a, d = font.getmetrics()
     return a + d + spacing
 
-def load_font(cfg):
+
+def load_font(size, height, max_lines, spacing, anchor):
     try:
-        if cfg["font_size"] > 0:
-            return ImageFont.truetype(cfg["font"], cfg["font_size"])
-        H, n = cfg["height"], cfg["max_lines"]
-        for size in range(40, 5, -1):
-            f = ImageFont.truetype(cfg["font"], size)
-            L = line_h(f, cfg["line_spacing"])
-            need = (2 * n - 1) * L if cfg["anchor"] == "center" else n * L
-            if need <= H:
+        if size > 0:
+            return ImageFont.truetype(FONT_FILE, size)
+        for sz in range(40, 5, -1):
+            f = ImageFont.truetype(FONT_FILE, sz)
+            L = line_h(f, spacing)
+            need = (2 * max_lines - 1) * L if anchor == "center" else max_lines * L
+            if need <= height:
                 return f
-        return ImageFont.truetype(cfg["font"], 6)
+        return ImageFont.truetype(FONT_FILE, 6)
     except OSError:
-        print("Font not found, using built-in font", file=sys.stderr)
+        log.warning("Font %s not found, using built-in font", FONT_FILE)
         return ImageFont.load_default()
 
+
 def wrap(text, font, maxw):
-    words, lines, cur = text.split(), [], ""
-    for w in words:
+    lines, cur = [], ""
+    for w in text.split():
         trial = w if not cur else cur + " " + w
-        if text_w(font, trial) <= maxw:
+        if font.getlength(trial) <= maxw:
             cur = trial
             continue
         if cur:
             lines.append(cur)
-        # word longer than the screen: hard-break it
-        while text_w(font, w) > maxw:
+        while font.getlength(w) > maxw:          # word wider than the screen
             i = len(w)
-            while i > 1 and text_w(font, w[:i]) > maxw:
+            while i > 1 and font.getlength(w[:i]) > maxw:
                 i -= 1
-            lines.append(w[:i]); w = w[i:]
+            lines.append(w[:i])
+            w = w[i:]
         cur = w
     if cur:
         lines.append(cur)
     return lines
 
+
 def build_pages(raw, font, maxw, max_lines):
     pages, page = [], []
     for src in raw.splitlines():
-        if not src.strip():                 # blank line = new screen
+        if not src.strip():
             if page:
-                pages.append(page); page = []
+                pages.append(page)
+                page = []
             continue
         for ln in wrap(src, font, maxw):
             page.append(ln)
             if len(page) == max_lines:
-                pages.append(page); page = []
+                pages.append(page)
+                page = []
     if page:
         pages.append(page)
     return pages
 
-def positions(n, cfg, L):
-    H = cfg["height"]
-    if cfg["anchor"] == "center":
-        cy = (H - L) / 2                     # typing row centered vertically
-        return [cy - (n - 1 - i) * L for i in range(n)]
-    top = (H - n * L) / 2
-    return [top + i * L for i in range(n)]
 
 # ---------- animation ----------
 class Animator:
-    def __init__(self, cfg, overlay, preview_dir=None):
-        self.cfg, self.ov = cfg, overlay
-        self.font = load_font(cfg)
-        self.L = line_h(self.font, cfg["line_spacing"])
-        self.bg = tuple(cfg["background"])
-        self.colors = [tuple(c) for c in cfg["line_colors"]] or [(255, 255, 255)]
-        self.dt = 1.0 / cfg["fps"]
+    FPS = 30
+
+    def __init__(self, s, ov, preview_dir=None):
+        self.ov = ov
+        self.W, self.H = ov.width, ov.height
+        self.anchor = "center" if s["Anchor"] == "center" else "block"
+        self.max_lines = int(num(s, "MaxLines", 1, 10, int))
+        spacing = int(num(s, "LineSpacing", 0, 20, int))
+        self.margin = int(num(s, "Margin", 0, 50, int))
+        self.font = load_font(int(num(s, "FontSize", 0, 200, int)), self.H,
+                              self.max_lines, spacing, self.anchor)
+        self.L = line_h(self.font, spacing)
+        self.colors = [color(s[k], DEFAULTS[k]) for k in ("Color1", "Color2", "Color3")]
+        self.char_delay = num(s, "CharDelayMs", 0, 2000) / 1000.0
+        self.scroll_time = num(s, "ScrollMs", 0, 5000) / 1000.0
+        self.page_pause = num(s, "PagePauseSec", 0, 120)
+        self.clear_pause = num(s, "ClearPauseMs", 0, 10000) / 1000.0
         self.preview_dir = preview_dir
-        self.frame_no = 0
+        if preview_dir:
+            self.char_delay = self.scroll_time = self.page_pause = self.clear_pause = 0
+
+    def positions(self, n):
+        if self.anchor == "center":
+            cy = (self.H - self.L) / 2
+            return [cy - (n - 1 - i) * self.L for i in range(n)]
+        top = (self.H - n * self.L) / 2
+        return [top + i * self.L for i in range(n)]
+
+    def color(self, i):
+        return self.colors[i % len(self.colors)]
 
     def draw(self, items):
-        img = Image.new("RGB", (self.cfg["width"], self.cfg["height"]), self.bg)
+        img = Image.new("RGB", (self.W, self.H), (0, 0, 0))
         d = ImageDraw.Draw(img)
-        for text, y, color in items:
-            d.text((self.cfg["margin"], round(y)), text, font=self.font, fill=color)
+        for text, y, c in items:
+            d.text((self.margin, round(y)), text, font=self.font, fill=c)
         self.ov.show(img)
         return img
 
@@ -183,84 +275,131 @@ class Animator:
         while not stop and time.time() < end:
             time.sleep(min(0.05, max(0, end - time.time())))
 
-    def color(self, i):
-        return self.colors[i % len(self.colors)]
-
     def play_page(self, lines, page_no):
-        done = []                            # finished lines on screen
+        done = []
         for idx, line in enumerate(lines):
-            if stop: return
+            if stop:
+                return
             n = len(done) + 1
-            # slide earlier lines up to make room
-            if done:
-                old = positions(len(done), self.cfg, self.L)
-                new = positions(n, self.cfg, self.L)[:-1]
-                steps = max(1, int(self.cfg["scroll_time"] / self.dt))
-                for s in range(1, steps + 1):
-                    t = s / steps; t = t * t * (3 - 2 * t)   # ease in/out
+            if done and self.scroll_time > 0:             # slide earlier lines up
+                old = self.positions(len(done))
+                new = self.positions(n)[:-1]
+                steps = max(1, int(self.scroll_time * self.FPS))
+                for st in range(1, steps + 1):
+                    t = st / steps
+                    t = t * t * (3 - 2 * t)
                     self.draw([(txt, o + (nw - o) * t, self.color(k))
                                for k, (txt, o, nw) in enumerate(zip(done, old, new))])
-                    time.sleep(self.dt)
-                    if stop: return
-            ys = positions(n, self.cfg, self.L)
+                    time.sleep(1.0 / self.FPS)
+                    if stop:
+                        return
+            ys = self.positions(n)
             base = [(txt, ys[k], self.color(k)) for k, txt in enumerate(done)]
-            # type the new line left to right
-            for c in range(1, len(line) + 1):
+            for c in range(1, len(line) + 1):             # type it, spaces included
                 self.draw(base + [(line[:c], ys[-1], self.color(idx))])
-                time.sleep(self.cfg["char_delay"])
-                if stop: return
+                time.sleep(self.char_delay)
+                if stop:
+                    return
             done.append(line)
         img = self.draw([(txt, y, self.color(k))
-                         for k, (txt, y) in enumerate(zip(done, positions(len(done), self.cfg, self.L)))])
+                         for k, (txt, y) in enumerate(zip(done, self.positions(len(done))))])
         if self.preview_dir:
-            img.resize((img.width * 4, img.height * 4), Image.NEAREST).save(
-                os.path.join(self.preview_dir, f"screen_{page_no:02d}.png"))
-        self.wait(self.cfg["page_pause"])
+            img.resize((self.W * 4, self.H * 4), Image.NEAREST).save(
+                os.path.join(self.preview_dir, "screen_%02d.png" % page_no))
+        self.wait(self.page_pause)
         self.draw([])
-        self.wait(self.cfg["clear_pause"])
+        self.wait(self.clear_pause)
+
+
+def write_status(**kw):
+    try:
+        tmp = STATUS_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(kw, f)
+        os.replace(tmp, STATUS_FILE)
+    except OSError:
+        pass
+
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--text", help="text file (overrides config)")
-    ap.add_argument("--loop", action="store_true", help="repeat forever")
-    ap.add_argument("--preview", metavar="DIR", help="dry run: save each full screen as PNG, no FPP output")
+    ap.add_argument("--loop", action="store_true", help="repeat until stopped")
+    ap.add_argument("--text", help="text file (default: plugindata copy)")
+    ap.add_argument("--preview", metavar="DIR",
+                    help="dry run: save each full screen as a PNG, no FPP output")
+    ap.add_argument("--size", default="192x64", help="matrix size for --preview")
     args = ap.parse_args()
 
-    cfg = load_config()
-    if args.text:
-        cfg["text_file"] = args.text
-    if args.preview:
-        cfg["char_delay"] = cfg["scroll_time"] = cfg["page_pause"] = cfg["clear_pause"] = 0
+    if not args.preview:
+        setup_logging()
+        os.makedirs(DATA_DIR, exist_ok=True)
+        lock = open(PID_FILE, "a+")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            log.info("Already running; ignoring Play")
+            return
+        lock.seek(0)
+        lock.truncate()
+        lock.write(str(os.getpid()))
+        lock.flush()
+    else:
+        logging.basicConfig(level=logging.INFO)
         os.makedirs(args.preview, exist_ok=True)
-
-    lock = open("/tmp/fpp-dedication.lock", "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        sys.exit("Dedication is already running")
 
     signal.signal(signal.SIGTERM, _on_signal)
     signal.signal(signal.SIGINT, _on_signal)
 
-    with open(cfg["text_file"], encoding="utf-8") as f:
-        raw = f.read()
+    s = load_settings()
+    text_file = args.text or TEXT_FILE
+    try:
+        with open(text_file, encoding="utf-8", errors="replace") as f:
+            raw = f.read()
+    except OSError as e:
+        log.error("Cannot read %s: %s", text_file, e)
+        return 1
 
-    ov = Overlay(cfg, dry_run=bool(args.preview))
-    anim = Animator(cfg, ov, args.preview)
-    pages = build_pages(raw, anim.font, cfg["width"] - 2 * cfg["margin"], cfg["max_lines"])
-    print(f"Font size {getattr(anim.font, 'size', '?')}, {len(pages)} screen(s)")
-    ov.state(cfg["overlay_state"])
+    preview = tuple(int(x) for x in args.size.lower().split("x")) if args.preview else None
+    ov = Overlay(s["ModelName"], preview)
+    try:
+        ov.open()
+    except Exception as e:
+        log.error("%s", e)
+        return 1
+
+    anim = Animator(s, ov, args.preview)
+    pages = build_pages(raw, anim.font, ov.width - 2 * anim.margin, anim.max_lines)
+    log.info("Playing %d screen(s) on '%s' (%dx%d, font %s)", len(pages), ov.model,
+             ov.width, ov.height, getattr(anim.font, "size", "default"))
+    if not pages:
+        log.warning("Dedication text is empty")
+        return 0
+
+    ov.state(1)
+    started = time.time()
     try:
         while not stop:
+            pass_start = time.time()
             for i, p in enumerate(pages, 1):
-                if stop: break
+                if stop:
+                    break
                 anim.play_page(p, i)
+            if not stop and not args.preview:
+                write_status(lastRunSeconds=round(time.time() - pass_start, 1),
+                             screens=len(pages), finished=int(time.time()))
             if not args.loop or args.preview:
                 break
+    except Exception as e:
+        log.error("Stopped: %s", e)
     finally:
-        anim.draw([])
+        try:
+            anim.draw([])
+        except Exception:
+            pass
         ov.state(0)
-        ov.close()
+        log.info("Finished after %.1f s", time.time() - started)
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)
