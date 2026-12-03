@@ -1,0 +1,12 @@
+{
+  "repoName": "fpp-dedication-plugin",
+  "name": "Dedication",
+  "author": "AtlJim965",
+  "description": "Types a dedication text file onto a Pixel Overlay matrix, three lines at a time with slide-up line changes.",
+  "homeURL": "https://github.com/AtlJim965/fpp-dedication-plugin",
+  "srcURL": "https://github.com/AtlJim965/fpp-dedication-plugin.git",
+  "bugURL": "https://github.com/AtlJim965/fpp-dedication-plugin/issues",
+  "versions": [
+    { "minFPPVersion": "7.0", "maxFPPVersion": "0", "branch": "main", "sha": "" }
+  ]
+}
