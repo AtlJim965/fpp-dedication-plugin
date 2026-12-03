@@ -7,7 +7,9 @@ Types a text file onto an FPP Pixel Overlay Model, a few lines at a time:
   - when a line is full, earlier lines slide up one line and typing continues
   - after MaxLines lines: pause to read, clear, continue with the rest of the file
 Text file formatting: a line break forces a new line, a blank line forces a new screen,
-and a line starting with [center] is centered.
+a line starting with [center] is centered, and a line [image]name.jpg shows that
+uploaded picture on the left of the screen, with the text typed beside it, until
+the next blank line.
 
 Started by the "Dedication - Play" FPP Command (commands/play.sh); settings come
 from the plugin's settings page (config/plugin.fpp-dedication-plugin) and the
@@ -15,7 +17,7 @@ text from plugindata/fpp-dedication-plugin/dedication.txt.
 """
 import argparse, fcntl, http.client, json, logging, logging.handlers, os, re
 import signal, socket, sys, time, urllib.parse
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 REPO = "fpp-dedication-plugin"
 MEDIADIR = os.environ.get("MEDIADIR", "/home/fpp/media")
@@ -23,6 +25,7 @@ LOGDIR = os.environ.get("LOGDIR", os.path.join(MEDIADIR, "logs"))
 CONFIG_FILE = os.path.join(MEDIADIR, "config", "plugin." + REPO)
 DATA_DIR = os.path.join(MEDIADIR, "plugindata", REPO)
 TEXT_FILE = os.path.join(DATA_DIR, "dedication.txt")
+IMAGES_DIR = os.path.join(DATA_DIR, "images")
 PID_FILE = os.path.join(DATA_DIR, "dedication.pid")
 STATUS_FILE = os.path.join(DATA_DIR, "status.json")
 FONT_FILE = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -213,28 +216,81 @@ def wrap(text, font, maxw):
 
 
 CENTER_TAG = re.compile(r"^\s*\[center\]\s*", re.IGNORECASE)
+IMAGE_TAG = re.compile(r"^\s*\[image\]\s*", re.IGNORECASE)
+IMAGE_NAME = re.compile(r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9]+)?$")
 
 
-def build_pages(raw, font, maxw, max_lines):
-    """Pages of (text, align) lines. A source line starting with [center] is centered."""
-    pages, page = [], []
+def find_image(name, images_dir=IMAGES_DIR):
+    """Uploaded picture by name; case-insensitive, extension optional."""
+    name = name.strip()
+    if not IMAGE_NAME.match(name):
+        return None
+    try:
+        files = os.listdir(images_dir)
+    except OSError:
+        return None
+    want = name.lower()
+    for f in files:
+        if f.lower() == want or os.path.splitext(f)[0].lower() == want:
+            return os.path.join(images_dir, f)
+    return None
+
+
+def load_picture(name, max_w, max_h, images_dir=IMAGES_DIR):
+    path = find_image(name, images_dir)
+    if not path:
+        log.warning("Picture '%s' not found in %s", name, images_dir)
+        return None
+    try:
+        with Image.open(path) as im:
+            im = ImageOps.exif_transpose(im)
+            if im.mode in ("RGBA", "LA", "P"):
+                im = im.convert("RGBA")
+                bg = Image.new("RGBA", im.size, (0, 0, 0, 255))
+                im = Image.alpha_composite(bg, im)
+            im = im.convert("RGB")
+            im.thumbnail((max_w, max_h), Image.LANCZOS)
+            return im
+    except Exception as e:
+        log.warning("Cannot open picture '%s': %s", name, e)
+        return None
+
+
+def build_pages(raw, font, width, margin, max_lines, load_image=lambda name: None):
+    """Screens as {"image": picture or None, "lines": [(text, align), ...]}.
+    [center] centers a line; [image]name puts a picture on the left of every
+    screen up to the next blank line, and the text wraps in the space beside it."""
+    pages, lines = [], []
+    img, img_shown = None, True
+
+    def flush():
+        nonlocal lines, img_shown
+        if lines or not img_shown:
+            pages.append({"image": img, "lines": lines})
+            img_shown = True
+        lines = []
+
     for src in raw.splitlines():
+        m = IMAGE_TAG.match(src)
+        if m:
+            flush()
+            img = load_image(src[m.end():])
+            img_shown = img is None
+            continue
         align = "left"
         m = CENTER_TAG.match(src)
         if m:
             align, src = "center", src[m.end():]
         if not src.strip():
-            if page:
-                pages.append(page)
-                page = []
+            flush()
+            img, img_shown = None, True
             continue
+        maxw = width - 2 * margin - (img.width + margin if img else 0)
         for ln in wrap(src, font, maxw):
-            page.append((ln, align))
-            if len(page) == max_lines:
-                pages.append(page)
-                page = []
-    if page:
-        pages.append(page)
+            lines.append((ln, align))
+            if len(lines) == max_lines:
+                flush()
+    flush()
     return pages
 
 
@@ -258,6 +314,10 @@ class Animator:
         self.page_pause = num(s, "PagePauseSec", 0, 120)
         self.clear_pause = num(s, "ClearPauseMs", 0, 10000) / 1000.0
         self.preview_dir = preview_dir
+        self.photo = None           # picture on the current screen
+        self.photo_level = 1.0      # 0..1 brightness, for the fade-in
+        self.last_photo = None
+        self.text_left = self.margin
         if preview_dir:
             self.char_delay = self.scroll_time = self.page_pause = self.clear_pause = 0
 
@@ -272,15 +332,21 @@ class Animator:
         return self.colors[i % len(self.colors)]
 
     def x_of(self, line):
-        """Left edge for a line; a centered line is placed by its full width so
-        it types left to right without shifting."""
+        """Left edge for a line, inside the text area (right of any picture).
+        A centered line is placed by its full width so it types without shifting."""
         text, align = line
+        left = self.text_left
         if align == "center":
-            return max(self.margin, (self.W - self.font.getlength(text)) / 2)
-        return self.margin
+            return max(left, left + (self.W - self.margin - left - self.font.getlength(text)) / 2)
+        return left
 
     def draw(self, items):
         img = Image.new("RGB", (self.W, self.H), (0, 0, 0))
+        if self.photo is not None:
+            ph = self.photo
+            if self.photo_level < 1:
+                ph = Image.blend(Image.new("RGB", ph.size), ph, self.photo_level)
+            img.paste(ph, (0, (self.H - ph.height) // 2))
         d = ImageDraw.Draw(img)
         for text, x, y, c in items:
             d.text((round(x), round(y)), text, font=self.font, fill=c)
@@ -292,7 +358,21 @@ class Animator:
         while not stop and time.time() < end:
             time.sleep(min(0.05, max(0, end - time.time())))
 
-    def play_page(self, lines, page_no):
+    def play_page(self, page, page_no):
+        lines = page["lines"]
+        self.photo = page["image"]
+        self.text_left = self.margin + (self.photo.width + self.margin if self.photo else 0)
+        if self.photo is not None and self.photo is not self.last_photo:
+            steps = 1 if self.preview_dir else int(0.6 * self.FPS)   # fade the picture in
+            for st in range(1, steps + 1):
+                self.photo_level = st / steps
+                self.draw([])
+                if not self.preview_dir:
+                    time.sleep(1.0 / self.FPS)
+                if stop:
+                    return
+        self.photo_level = 1.0
+        self.last_photo = self.photo
         done = []
         for idx, line in enumerate(lines):
             if stop:
@@ -325,6 +405,7 @@ class Animator:
             img.resize((self.W * 4, self.H * 4), Image.NEAREST).save(
                 os.path.join(self.preview_dir, "screen_%02d.png" % page_no))
         self.wait(self.page_pause)
+        self.photo = None
         self.draw([])
         self.wait(self.clear_pause)
 
@@ -346,6 +427,7 @@ def main():
     ap.add_argument("--preview", metavar="DIR",
                     help="dry run: save each full screen as a PNG, no FPP output")
     ap.add_argument("--size", default="192x64", help="matrix size for --preview")
+    ap.add_argument("--images", help="pictures folder (default: plugindata copy)")
     args = ap.parse_args()
 
     if not args.preview:
@@ -386,7 +468,9 @@ def main():
         return 1
 
     anim = Animator(s, ov, args.preview)
-    pages = build_pages(raw, anim.font, ov.width - 2 * anim.margin, anim.max_lines)
+    pages = build_pages(raw, anim.font, ov.width, anim.margin, anim.max_lines,
+                        lambda name: load_picture(name, min(ov.width // 2, ov.height), ov.height,
+                                                  args.images or IMAGES_DIR))
     log.info("Playing %d screen(s) on '%s' (%dx%d, font %s)", len(pages), ov.model,
              ov.width, ov.height, getattr(anim.font, "size", "default"))
     if not pages:
@@ -411,6 +495,7 @@ def main():
         log.error("Stopped: %s", e)
     finally:
         try:
+            anim.photo = None
             anim.draw([])
         except Exception:
             pass

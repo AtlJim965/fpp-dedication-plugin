@@ -2,16 +2,24 @@
   "repoName": "fpp-dedication-plugin",
   "name": "Dedication",
   "author": "AtlJim965",
-  "description": "Types a dedication message onto a Pixel Overlay matrix letter by letter, a few lines at a time, with lines sliding up as new ones start.",
+  "description": "Types a dedication message onto a Pixel Overlay matrix letter by letter, a few lines at a time, with optional centered lines and photos.",
   "homeURL": "https://github.com/AtlJim965/fpp-dedication-plugin",
   "srcURL": "https://github.com/AtlJim965/fpp-dedication-plugin.git",
   "bugURL": "https://github.com/AtlJim965/fpp-dedication-plugin/issues",
   "allowUpdates": 1,
   "releaseNotesStyle": "gitHistory",
   "privacy": {
-    "summary": "Runs on this device only.",
+    "summary": "Runs on this device only. The dedication text and any photos you upload stay on this device.",
     "sends": [],
-    "collects": [],
+    "collects": [
+      {
+        "what": "dedication text and photos you upload",
+        "about": "household",
+        "keptDays": null,
+        "canDelete": true,
+        "where": "plugindata/fpp-dedication-plugin/"
+      }
+    ],
     "sensors": [],
     "remoteAccess": "none",
     "systemChanges": [],

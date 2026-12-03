@@ -11,7 +11,8 @@ $dedLayouts = array(
 <div class="container-fluid px-0">
     <fieldset class="border rounded p-2">
         <legend>Dedication Text</legend>
-        <p class="text-body-secondary mb-2">A line break starts a new line on the matrix. A blank line starts a new screen. Start a line with <code>[center]</code> to center it.</p>
+        <p class="text-body-secondary mb-2">A line break starts a new line on the matrix. A blank line starts a new screen. Start a line with <code>[center]</code> to center it.
+            A line <code>[image]name</code> shows that picture on the left, with the following lines typed beside it, until the next blank line.</p>
         <textarea id="dedicationText" class="form-control font-monospace" rows="10" maxlength="20000"></textarea>
         <div class="d-flex flex-wrap gap-2 mt-2">
             <button type="button" class="buttons btn-success" onclick="dedicationSave();">Save Text</button>
@@ -19,6 +20,18 @@ $dedLayouts = array(
             <button type="button" class="buttons" onclick="dedicationCommand('Dedication - Stop', []);">Stop</button>
         </div>
         <div id="dedicationStatus" class="small text-body-secondary mt-2"></div>
+    </fieldset>
+
+    <fieldset class="border rounded p-2 mt-2">
+        <legend>Pictures</legend>
+        <p class="text-body-secondary mb-2">Upload a photo, then put its tag on its own line in the text, for example:<br />
+            <code>[image]Mom</code><br /><code>[center]Mary Smith</code><br /><code>[center]1945 - 2019</code><br />
+            Photos are shrunk to fit a square the height of the matrix, so close-up head-and-shoulders pictures work best.</p>
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+            <input type="file" id="dedicationImageFile" class="form-control w-auto mw-100" accept="image/jpeg,image/png,image/gif,image/webp,image/bmp">
+            <button type="button" class="buttons btn-success" onclick="dedicationUpload();">Upload Picture</button>
+        </div>
+        <div id="dedicationImages" class="d-flex flex-wrap gap-2 mt-2"></div>
     </fieldset>
 
     <fieldset class="border rounded p-2 mt-2">
@@ -109,8 +122,63 @@ function dedicationCommand(name, args) {
     });
 }
 
+function dedicationImages() {
+    $.get(dedicationAjax + '&action=list', function (d) {
+        var box = $('#dedicationImages').empty();
+        if (!d.images || !d.images.length) {
+            box.append($('<span class="text-body-secondary">').text('No pictures uploaded yet.'));
+            return;
+        }
+        d.images.forEach(function (name) {
+            var tag = '[image]' + name.replace(/\.[^.]+$/, '');
+            var card = $('<div class="border rounded p-2 text-center">');
+            card.append($('<img class="img-fluid d-block mx-auto" style="max-height: 5rem;" alt="">')
+                .attr('src', dedicationAjax + '&action=image&name=' + encodeURIComponent(name) + '&t=' + Date.now()));
+            card.append($('<div class="small mt-1">').append($('<code>').text(tag)));
+            card.append($('<button type="button" class="buttons btn-sm mt-1">').text('Delete')
+                .on('click', function () { dedicationDeleteImage(name); }));
+            box.append(card);
+        });
+    }, 'json');
+}
+
+function dedicationUpload() {
+    var f = $('#dedicationImageFile')[0].files[0];
+    if (!f) {
+        $.jGrowl('Choose a picture first', { themeState: 'danger' });
+        return;
+    }
+    var fd = new FormData();
+    fd.append('image', f);
+    $.ajax({
+        url: dedicationAjax + '&action=upload', type: 'POST', data: fd,
+        processData: false, contentType: false, dataType: 'json',
+        success: function (d) {
+            if (d.ok) {
+                $.jGrowl('Uploaded. Use [image]' + d.name.replace(/\.[^.]+$/, '') + ' in the text.', { themeState: 'success' });
+                $('#dedicationImageFile').val('');
+                dedicationImages();
+            } else {
+                $.jGrowl(d.error || 'Upload failed', { themeState: 'danger' });
+            }
+        },
+        error: function () { $.jGrowl('Upload failed', { themeState: 'danger' }); }
+    });
+}
+
+function dedicationDeleteImage(name) {
+    if (!confirm('Delete ' + name + '?')) {
+        return;
+    }
+    $.post(dedicationAjax + '&action=delete', { name: name }, function (d) {
+        $.jGrowl(d.ok ? 'Picture deleted' : (d.error || 'Delete failed'), { themeState: d.ok ? 'success' : 'danger' });
+        dedicationImages();
+    }, 'json');
+}
+
 $(function () {
     dedicationLoad(true);
+    dedicationImages();
     setInterval(function () { dedicationLoad(false); }, 5000);
 });
 </script>

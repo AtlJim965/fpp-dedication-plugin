@@ -13,6 +13,17 @@ An FPP plugin that types a dedication onto a Pixel Overlay model (such as a 192x
 
 In the text, a line break starts a new line on the matrix, a blank line starts a new screen, and a line that starts with `[center]` is centered (e.g. `[center]WELCOME`).
 
+### Pictures
+Upload photos in the **Pictures** box on the settings page, then put the tag on its own line:
+
+```
+[image]Mom
+[center]Mary Smith
+[center]1945 - 2019
+```
+
+The photo fades in on the left (shrunk to a square the height of the matrix) and the lines after it type out beside it, until the next blank line. Pictures are stored in `media/plugindata/fpp-dedication-plugin/images`.
+
 ## FPP Commands
 - **Dedication - Play** (`Repeat`: keep going until stopped)
 - **Dedication - Stop**
