@@ -11,7 +11,7 @@ An FPP plugin that types a dedication onto a Pixel Overlay model (such as a 192x
 2. Go to **Content Setup → Dedication**, enter the text, set the overlay model name (default `LED Panels`) and press **Save Text**.
 3. Press **Play Now** to try it.
 
-In the text, a line break starts a new line on the matrix and a blank line starts a new screen.
+In the text, a line break starts a new line on the matrix, a blank line starts a new screen, and a line that starts with `[center]` is centered (e.g. `[center]WELCOME`).
 
 ## FPP Commands
 - **Dedication - Play** (`Repeat`: keep going until stopped)

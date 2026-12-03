@@ -8,7 +8,7 @@ $dedLayouts = array(
 <div class="container-fluid px-0">
     <fieldset class="border rounded p-2">
         <legend>Dedication Text</legend>
-        <p class="text-body-secondary mb-2">A line break starts a new line on the matrix. A blank line starts a new screen.</p>
+        <p class="text-body-secondary mb-2">A line break starts a new line on the matrix. A blank line starts a new screen. Start a line with <code>[center]</code> to center it.</p>
         <textarea id="dedicationText" class="form-control font-monospace" rows="10" maxlength="20000"></textarea>
         <div class="d-flex flex-wrap gap-2 mt-2">
             <button type="button" class="buttons btn-success" onclick="dedicationSave();">Save Text</button>

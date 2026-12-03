@@ -6,7 +6,8 @@ Types a text file onto an FPP Pixel Overlay Model, a few lines at a time:
   - each line is typed letter by letter, left to right, wrapping on whole words
   - when a line is full, earlier lines slide up one line and typing continues
   - after MaxLines lines: pause to read, clear, continue with the rest of the file
-Text file formatting: a line break forces a new line, a blank line forces a new screen.
+Text file formatting: a line break forces a new line, a blank line forces a new screen,
+and a line starting with [center] is centered.
 
 Started by the "Dedication - Play" FPP Command (commands/play.sh); settings come
 from the plugin's settings page (config/plugin.fpp-dedication-plugin) and the
@@ -211,16 +212,24 @@ def wrap(text, font, maxw):
     return lines
 
 
+CENTER_TAG = re.compile(r"^\s*\[center\]\s*", re.IGNORECASE)
+
+
 def build_pages(raw, font, maxw, max_lines):
+    """Pages of (text, align) lines. A source line starting with [center] is centered."""
     pages, page = [], []
     for src in raw.splitlines():
+        align = "left"
+        m = CENTER_TAG.match(src)
+        if m:
+            align, src = "center", src[m.end():]
         if not src.strip():
             if page:
                 pages.append(page)
                 page = []
             continue
         for ln in wrap(src, font, maxw):
-            page.append(ln)
+            page.append((ln, align))
             if len(page) == max_lines:
                 pages.append(page)
                 page = []
@@ -262,11 +271,19 @@ class Animator:
     def color(self, i):
         return self.colors[i % len(self.colors)]
 
+    def x_of(self, line):
+        """Left edge for a line; a centered line is placed by its full width so
+        it types left to right without shifting."""
+        text, align = line
+        if align == "center":
+            return max(self.margin, (self.W - self.font.getlength(text)) / 2)
+        return self.margin
+
     def draw(self, items):
         img = Image.new("RGB", (self.W, self.H), (0, 0, 0))
         d = ImageDraw.Draw(img)
-        for text, y, c in items:
-            d.text((self.margin, round(y)), text, font=self.font, fill=c)
+        for text, x, y, c in items:
+            d.text((round(x), round(y)), text, font=self.font, fill=c)
         self.ov.show(img)
         return img
 
@@ -288,21 +305,22 @@ class Animator:
                 for st in range(1, steps + 1):
                     t = st / steps
                     t = t * t * (3 - 2 * t)
-                    self.draw([(txt, o + (nw - o) * t, self.color(k))
-                               for k, (txt, o, nw) in enumerate(zip(done, old, new))])
+                    self.draw([(ln[0], self.x_of(ln), o + (nw - o) * t, self.color(k))
+                               for k, (ln, o, nw) in enumerate(zip(done, old, new))])
                     time.sleep(1.0 / self.FPS)
                     if stop:
                         return
             ys = self.positions(n)
-            base = [(txt, ys[k], self.color(k)) for k, txt in enumerate(done)]
-            for c in range(1, len(line) + 1):             # type it, spaces included
-                self.draw(base + [(line[:c], ys[-1], self.color(idx))])
+            base = [(ln[0], self.x_of(ln), ys[k], self.color(k)) for k, ln in enumerate(done)]
+            text, x = line[0], self.x_of(line)
+            for c in range(1, len(text) + 1):             # type it, spaces included
+                self.draw(base + [(text[:c], x, ys[-1], self.color(idx))])
                 time.sleep(self.char_delay)
                 if stop:
                     return
             done.append(line)
-        img = self.draw([(txt, y, self.color(k))
-                         for k, (txt, y) in enumerate(zip(done, self.positions(len(done))))])
+        img = self.draw([(ln[0], self.x_of(ln), y, self.color(k))
+                         for k, (ln, y) in enumerate(zip(done, self.positions(len(done))))])
         if self.preview_dir:
             img.resize((self.W * 4, self.H * 4), Image.NEAREST).save(
                 os.path.join(self.preview_dir, "screen_%02d.png" % page_no))
