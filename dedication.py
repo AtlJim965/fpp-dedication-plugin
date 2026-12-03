@@ -7,7 +7,8 @@ Types a text file onto an FPP Pixel Overlay Model, a few lines at a time:
   - when a line is full, earlier lines slide up one line and typing continues
   - after MaxLines lines: pause to read, clear, continue with the rest of the file
 Text file formatting: a line break forces a new line, a blank line forces a new screen,
-a line starting with [center] is centered, and a line [image]name.jpg shows that
+a line starting with [center] is centered, [size=N] sets that line's font size
+(tags can be combined: [center][size=32]WELCOME), and a line [image]name.jpg shows that
 uploaded picture on the left of the screen, with the text typed beside it, until
 the next blank line.
 
@@ -215,7 +216,7 @@ def wrap(text, font, maxw):
     return lines
 
 
-CENTER_TAG = re.compile(r"^\s*\[center\]\s*", re.IGNORECASE)
+LINE_TAG = re.compile(r"^\s*\[(center|size\s*=\s*(\d{1,3}))\]\s*", re.IGNORECASE)
 IMAGE_TAG = re.compile(r"^\s*\[image\]\s*", re.IGNORECASE)
 IMAGE_NAME = re.compile(r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9]+)?$")
 
@@ -256,10 +257,13 @@ def load_picture(name, max_w, max_h, images_dir=IMAGES_DIR):
         return None
 
 
-def build_pages(raw, font, width, margin, max_lines, load_image=lambda name: None):
-    """Screens as {"image": picture or None, "lines": [(text, align), ...]}.
-    [center] centers a line; [image]name puts a picture on the left of every
-    screen up to the next blank line, and the text wraps in the space beside it."""
+def build_pages(raw, font, width, margin, max_lines, load_image=lambda name: None,
+                font_for_size=None, height=None, spacing=1):
+    """Screens as {"image": picture or None, "lines": [(text, align, font), ...]}.
+    [center] centers a line and [size=N] sets its height in pixels; [image]name
+    puts a picture on the left of every screen up to the next blank line, and
+    the text wraps in the space beside it. A screen holds up to max_lines lines,
+    fewer when large lines would not fit the matrix height."""
     pages, lines = [], []
     img, img_shown = None, True
 
@@ -277,19 +281,34 @@ def build_pages(raw, font, width, margin, max_lines, load_image=lambda name: Non
             img = load_image(src[m.end():])
             img_shown = img is None
             continue
-        align = "left"
-        m = CENTER_TAG.match(src)
-        if m:
-            align, src = "center", src[m.end():]
+        align, lfont, sized = "left", font, False
+        while True:
+            m = LINE_TAG.match(src)
+            if not m:
+                break
+            if m.group(2):
+                if font_for_size:
+                    lfont = font_for_size(int(m.group(2)))
+                    sized = True
+            else:
+                align = "center"
+            src = src[m.end():]
         if not src.strip():
             flush()
             img, img_shown = None, True
             continue
         maxw = width - 2 * margin - (img.width + margin if img else 0)
-        for ln in wrap(src, font, maxw):
-            lines.append((ln, align))
-            if len(lines) == max_lines:
+        if sized:
+            # a [size] line shrinks until its longest word fits, rather than splitting it
+            longest = max(src.split(), key=lambda w: lfont.getlength(w))
+            while lfont.getlength(longest) > maxw and getattr(lfont, "size", 6) > 6:
+                lfont = font_for_size(lfont.size - 1)
+        for ln in wrap(src, lfont, maxw):
+            h = line_h(lfont, spacing)
+            used = sum(line_h(l[2], spacing) for l in lines)
+            if lines and (len(lines) >= max_lines or (height and used + h > height)):
                 flush()
+            lines.append((ln, align, lfont))
     flush()
     return pages
 
@@ -307,7 +326,8 @@ class Animator:
         self.margin = int(num(s, "Margin", 0, 50, int))
         self.font = load_font(int(num(s, "FontSize", 0, 64, int)), self.H,
                               self.max_lines, spacing, self.anchor)
-        self.L = line_h(self.font, spacing)
+        self.spacing = spacing
+        self.fonts = {}
         self.colors = [color(s[k], DEFAULTS[k]) for k in ("Color1", "Color2", "Color3")]
         self.char_delay = num(s, "CharDelayMs", 0, 2000) / 1000.0
         self.scroll_time = num(s, "ScrollMs", 0, 5000) / 1000.0
@@ -321,12 +341,37 @@ class Animator:
         if preview_dir:
             self.char_delay = self.scroll_time = self.page_pause = self.clear_pause = 0
 
-    def positions(self, n):
-        if self.anchor == "center":
-            cy = (self.H - self.L) / 2
-            return [cy - (n - 1 - i) * self.L for i in range(n)]
-        top = (self.H - n * self.L) / 2
-        return [top + i * self.L for i in range(n)]
+    def font_for_size(self, size):
+        """Font for a [size=N] tag: same units as the Font Size setting, made
+        smaller if needed so one line still fits the matrix height."""
+        size = max(6, min(200, size))
+        if size not in self.fonts:
+            f = self.font
+            try:
+                for sz in range(size, 5, -1):
+                    f = ImageFont.truetype(FONT_FILE, sz)
+                    if line_h(f, self.spacing) <= self.H:
+                        break
+            except OSError:
+                f = self.font
+            self.fonts[size] = f
+        return self.fonts[size]
+
+    def positions(self, lines):
+        hs = [line_h(l[2], self.spacing) for l in lines]
+        if self.anchor == "center" and hs:
+            y = (self.H - hs[-1]) / 2                 # typing line centered
+            ys = [y]
+            for h in reversed(hs[:-1]):
+                y -= h
+                ys.insert(0, y)
+            return ys
+        y = (self.H - sum(hs)) / 2                    # whole block centered
+        ys = []
+        for h in hs:
+            ys.append(y)
+            y += h
+        return ys
 
     def color(self, i):
         return self.colors[i % len(self.colors)]
@@ -334,10 +379,10 @@ class Animator:
     def x_of(self, line):
         """Left edge for a line, inside the text area (right of any picture).
         A centered line is placed by its full width so it types without shifting."""
-        text, align = line
+        text, align, font = line
         left = self.text_left
         if align == "center":
-            return max(left, left + (self.W - self.margin - left - self.font.getlength(text)) / 2)
+            return max(left, left + (self.W - self.margin - left - font.getlength(text)) / 2)
         return left
 
     def draw(self, items):
@@ -348,8 +393,8 @@ class Animator:
                 ph = Image.blend(Image.new("RGB", ph.size), ph, self.photo_level)
             img.paste(ph, (0, (self.H - ph.height) // 2))
         d = ImageDraw.Draw(img)
-        for text, x, y, c in items:
-            d.text((round(x), round(y)), text, font=self.font, fill=c)
+        for text, x, y, c, font in items:
+            d.text((round(x), round(y)), text, font=font, fill=c)
         self.ov.show(img)
         return img
 
@@ -377,30 +422,29 @@ class Animator:
         for idx, line in enumerate(lines):
             if stop:
                 return
-            n = len(done) + 1
             if done and self.scroll_time > 0:             # slide earlier lines up
-                old = self.positions(len(done))
-                new = self.positions(n)[:-1]
+                old = self.positions(done)
+                new = self.positions(done + [line])[:-1]
                 steps = max(1, int(self.scroll_time * self.FPS))
                 for st in range(1, steps + 1):
                     t = st / steps
                     t = t * t * (3 - 2 * t)
-                    self.draw([(ln[0], self.x_of(ln), o + (nw - o) * t, self.color(k))
+                    self.draw([(ln[0], self.x_of(ln), o + (nw - o) * t, self.color(k), ln[2])
                                for k, (ln, o, nw) in enumerate(zip(done, old, new))])
                     time.sleep(1.0 / self.FPS)
                     if stop:
                         return
-            ys = self.positions(n)
-            base = [(ln[0], self.x_of(ln), ys[k], self.color(k)) for k, ln in enumerate(done)]
+            ys = self.positions(done + [line])
+            base = [(ln[0], self.x_of(ln), ys[k], self.color(k), ln[2]) for k, ln in enumerate(done)]
             text, x = line[0], self.x_of(line)
             for c in range(1, len(text) + 1):             # type it, spaces included
-                self.draw(base + [(text[:c], x, ys[-1], self.color(idx))])
+                self.draw(base + [(text[:c], x, ys[-1], self.color(idx), line[2])])
                 time.sleep(self.char_delay)
                 if stop:
                     return
             done.append(line)
-        img = self.draw([(ln[0], self.x_of(ln), y, self.color(k))
-                         for k, (ln, y) in enumerate(zip(done, self.positions(len(done))))])
+        img = self.draw([(ln[0], self.x_of(ln), y, self.color(k), ln[2])
+                         for k, (ln, y) in enumerate(zip(done, self.positions(done)))])
         if self.preview_dir:
             img.resize((self.W * 4, self.H * 4), Image.NEAREST).save(
                 os.path.join(self.preview_dir, "screen_%02d.png" % page_no))
@@ -470,7 +514,8 @@ def main():
     anim = Animator(s, ov, args.preview)
     pages = build_pages(raw, anim.font, ov.width, anim.margin, anim.max_lines,
                         lambda name: load_picture(name, min(ov.width // 2, ov.height), ov.height,
-                                                  args.images or IMAGES_DIR))
+                                                  args.images or IMAGES_DIR),
+                        anim.font_for_size, ov.height, anim.spacing)
     log.info("Playing %d screen(s) on '%s' (%dx%d, font %s)", len(pages), ov.model,
              ov.width, ov.height, getattr(anim.font, "size", "default"))
     if not pages:

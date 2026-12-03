@@ -11,7 +11,7 @@ An FPP plugin that types a dedication onto a Pixel Overlay model (such as a 192x
 2. Go to **Content Setup → Dedication**, enter the text, set the overlay model name (default `LED Panels`) and press **Save Text**.
 3. Press **Play Now** to try it.
 
-In the text, a line break starts a new line on the matrix, a blank line starts a new screen, and a line that starts with `[center]` is centered (e.g. `[center]WELCOME`).
+In the text, a line break starts a new line on the matrix, a blank line starts a new screen, and a line that starts with `[center]` is centered, and `[size=N]` gives a line its own font size (same units as the Font Size setting). Tags combine: `[center][size=40]WELCOME`. A sized line shrinks if needed so its longest word fits, and a screen holds fewer lines when big lines would not fit the matrix height.
 
 ### Pictures
 Upload photos in the **Pictures** box on the settings page, then put the tag on its own line:

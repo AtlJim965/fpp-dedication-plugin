@@ -11,7 +11,7 @@ $dedLayouts = array(
 <div class="container-fluid px-0">
     <fieldset class="border rounded p-2">
         <legend>Dedication Text</legend>
-        <p class="text-body-secondary mb-2">A line break starts a new line on the matrix. A blank line starts a new screen. Start a line with <code>[center]</code> to center it.
+        <p class="text-body-secondary mb-2">A line break starts a new line on the matrix. A blank line starts a new screen. Start a line with <code>[center]</code> to center it, or <code>[size=24]</code> to give that line its own font size (tags can be combined: <code>[center][size=40]WELCOME</code>).
             A line <code>[image]name</code> shows that picture on the left, with the following lines typed beside it, until the next blank line.</p>
         <textarea id="dedicationText" class="form-control font-monospace" rows="10" maxlength="20000"></textarea>
         <div class="d-flex flex-wrap gap-2 mt-2">

@@ -7,7 +7,7 @@
             After a full screen it pauses so people can read it, clears, and carries on through the text.</p>
             <p><b>Setup:</b> go to <i>Content Setup &rarr; Dedication</i>, enter your text, set the overlay model name,
             and press <i>Save Text</i>. Use <i>Play Now</i> to try it.</p>
-            <p><b>Text tags:</b> start a line with <code>[center]</code> to center it. Upload a photo under <i>Pictures</i>,
+            <p><b>Text tags:</b> start a line with <code>[center]</code> to center it, or <code>[size=N]</code> to set that line's font size (combine them: <code>[center][size=40]WELCOME</code>). Upload a photo under <i>Pictures</i>,
             then a line <code>[image]name</code> shows it on the left with the following lines typed beside it, until the next blank line.</p>
             <p><b>In a playlist:</b> add a <i>Command</i> entry, <i>Dedication - Play</i>, followed by a <i>Pause</i>
             entry at least as long as the play time shown on the settings page. Check <i>Repeat</i> to keep it
