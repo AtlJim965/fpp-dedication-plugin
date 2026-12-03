@@ -26,7 +26,8 @@ $dedLayouts = array(
         <legend>Pictures</legend>
         <p class="text-body-secondary mb-2">Upload a photo, then put its tag on its own line in the text, for example:<br />
             <code>[image]Mom</code><br /><code>[center]Mary Smith</code><br /><code>[center]1945 - 2019</code><br />
-            Photos are shrunk to fit a square the height of the matrix, so close-up head-and-shoulders pictures work best.</p>
+            Photos fit a square of the <i>Picture size</i> setting below. To size one photo on its own, use <code>[image size=40]Mom</code>.
+            Close-up head-and-shoulders pictures work best.</p>
         <div class="d-flex flex-wrap gap-2 align-items-center">
             <input type="file" id="dedicationImageFile" class="form-control w-auto mw-100" accept="image/jpeg,image/png,image/gif,image/webp,image/bmp">
             <button type="button" class="buttons btn-success" onclick="dedicationUpload();">Upload Picture</button>
@@ -49,6 +50,9 @@ $dedLayouts = array(
 
             <div class="col-12 col-md-4">Font size in pixels (0 = largest that fits)</div>
             <div class="col-12 col-md-8"><?php PrintSettingTextSaved('FontSize', 0, 0, 64, 0, $dedPlugin, '0', '', '', 'number'); ?></div>
+
+            <div class="col-12 col-md-4">Picture size in pixels (0 = matrix height)</div>
+            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('PictureSize', 0, 0, 128, 0, $dedPlugin, '0', '', '', 'number', array('step' => 4)); ?></div>
 
             <div class="col-12 col-md-4">Line colors (repeat in this order)</div>
             <div class="col-12 col-md-8 d-flex flex-wrap gap-2">

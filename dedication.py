@@ -10,7 +10,7 @@ Text file formatting: a line break forces a new line, a blank line forces a new 
 a line starting with [center] is centered, [size=N] sets that line's font size
 (tags can be combined: [center][size=32]WELCOME), and a line [image]name.jpg shows that
 uploaded picture on the left of the screen, with the text typed beside it, until
-the next blank line.
+the next blank line ([image size=40]name.jpg sets that picture's size).
 
 Started by the "Dedication - Play" FPP Command (commands/play.sh); settings come
 from the plugin's settings page (config/plugin.fpp-dedication-plugin) and the
@@ -45,6 +45,7 @@ DEFAULTS = {
     "ScrollMs": "350",
     "PagePauseSec": "5",
     "ClearPauseMs": "600",
+    "PictureSize": "0",        # largest side of a picture in pixels; 0 = matrix height
 }
 
 log = logging.getLogger(REPO)
@@ -217,7 +218,7 @@ def wrap(text, font, maxw):
 
 
 LINE_TAG = re.compile(r"^\s*\[(center|size\s*=\s*(\d{1,3}))\]\s*", re.IGNORECASE)
-IMAGE_TAG = re.compile(r"^\s*\[image\]\s*", re.IGNORECASE)
+IMAGE_TAG = re.compile(r"^\s*\[image(?:\s+size\s*=\s*(\d{1,3}))?\]\s*", re.IGNORECASE)
 IMAGE_NAME = re.compile(r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9]+)?$")
 
 
@@ -257,7 +258,7 @@ def load_picture(name, max_w, max_h, images_dir=IMAGES_DIR):
         return None
 
 
-def build_pages(raw, font, width, margin, max_lines, load_image=lambda name: None,
+def build_pages(raw, font, width, margin, max_lines, load_image=lambda name, size=None: None,
                 font_for_size=None, height=None, spacing=1):
     """Screens as {"image": picture or None, "lines": [(text, align, font), ...]}.
     [center] centers a line and [size=N] sets its height in pixels; [image]name
@@ -278,7 +279,7 @@ def build_pages(raw, font, width, margin, max_lines, load_image=lambda name: Non
         m = IMAGE_TAG.match(src)
         if m:
             flush()
-            img = load_image(src[m.end():])
+            img = load_image(src[m.end():], int(m.group(1)) if m.group(1) else None)
             img_shown = img is None
             continue
         align, lfont, sized = "left", font, False
@@ -512,9 +513,15 @@ def main():
         return 1
 
     anim = Animator(s, ov, args.preview)
-    pages = build_pages(raw, anim.font, ov.width, anim.margin, anim.max_lines,
-                        lambda name: load_picture(name, min(ov.width // 2, ov.height), ov.height,
-                                                  args.images or IMAGES_DIR),
+    default_pic = int(num(s, "PictureSize", 0, 999, int)) or ov.height
+
+    def picture(name, size=None):
+        # fits a square of `size` pixels: no taller than the matrix and no
+        # wider than half of it, so there is always room for text beside it
+        side = max(8, min(size or default_pic, ov.height))
+        return load_picture(name, min(side, ov.width // 2), side, args.images or IMAGES_DIR)
+
+    pages = build_pages(raw, anim.font, ov.width, anim.margin, anim.max_lines, picture,
                         anim.font_for_size, ov.height, anim.spacing)
     log.info("Playing %d screen(s) on '%s' (%dx%d, font %s)", len(pages), ov.model,
              ov.width, ov.height, getattr(anim.font, "size", "default"))

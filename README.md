@@ -22,7 +22,7 @@ Upload photos in the **Pictures** box on the settings page, then put the tag on 
 [center]1945 - 2019
 ```
 
-The photo fades in on the left (shrunk to a square the height of the matrix) and the lines after it type out beside it, until the next blank line. Pictures are stored in `media/plugindata/fpp-dedication-plugin/images`.
+The photo fades in on the left, fit to a square set by the **Picture size** setting (0 = matrix height); `[image size=40]Mom` sizes one photo on its own. It is never taller than the matrix or wider than half of it, and the lines after it type out beside it, until the next blank line. Pictures are stored in `media/plugindata/fpp-dedication-plugin/images`.
 
 ## FPP Commands
 - **Dedication - Play** (`Repeat`: keep going until stopped)
