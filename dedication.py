@@ -10,7 +10,8 @@ Text file formatting: a line break forces a new line, a blank line forces a new 
 a line starting with [center] is centered, [size=N] sets that line's font size
 (tags can be combined: [center][size=32]WELCOME), and a line [image]name.jpg shows that
 uploaded picture on the left of the screen, with the text typed beside it, until
-the next blank line ([image size=40]name.jpg sets that picture's size).
+the next blank line ([image size=40]name.jpg sets that picture's size, and
+[image full]name.jpg shows a picture on a screen of its own, filling the matrix).
 
 Started by the "Dedication - Play" FPP Command (commands/play.sh); settings come
 from the plugin's settings page (config/plugin.fpp-dedication-plugin) and the
@@ -218,7 +219,8 @@ def wrap(text, font, maxw):
 
 
 LINE_TAG = re.compile(r"^\s*\[(center|size\s*=\s*(\d{1,3}))\]\s*", re.IGNORECASE)
-IMAGE_TAG = re.compile(r"^\s*\[image(?:\s+size\s*=\s*(\d{1,3}))?\]\s*", re.IGNORECASE)
+IMAGE_TAG = re.compile(r"^\s*\[image((?:\s+(?:full|size\s*=\s*\d{1,3}))*)\s*\]\s*", re.IGNORECASE)
+IMAGE_SIZE_OPT = re.compile(r"size\s*=\s*(\d{1,3})", re.IGNORECASE)
 IMAGE_NAME = re.compile(r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9]+)?$")
 
 
@@ -258,7 +260,7 @@ def load_picture(name, max_w, max_h, images_dir=IMAGES_DIR):
         return None
 
 
-def build_pages(raw, font, width, margin, max_lines, load_image=lambda name, size=None: None,
+def build_pages(raw, font, width, margin, max_lines, load_image=lambda name, size=None, full=False: None,
                 font_for_size=None, height=None, spacing=1):
     """Screens as {"image": picture or None, "lines": [(text, align, font), ...]}.
     [center] centers a line and [size=N] sets its height in pixels; [image]name
@@ -279,7 +281,16 @@ def build_pages(raw, font, width, margin, max_lines, load_image=lambda name, siz
         m = IMAGE_TAG.match(src)
         if m:
             flush()
-            img = load_image(src[m.end():], int(m.group(1)) if m.group(1) else None)
+            opts = m.group(1) or ""
+            sm = IMAGE_SIZE_OPT.search(opts)
+            if re.search(r"\bfull\b", opts, re.IGNORECASE):
+                # full-screen picture: a screen of its own, no text beside it
+                full = load_image(src[m.end():], int(sm.group(1)) if sm else None, True)
+                if full is not None:
+                    pages.append({"image": full, "lines": [], "full": True})
+                img, img_shown = None, True
+                continue
+            img = load_image(src[m.end():], int(sm.group(1)) if sm else None)
             img_shown = img is None
             continue
         align, lfont, sized = "left", font, False
@@ -336,6 +347,7 @@ class Animator:
         self.clear_pause = num(s, "ClearPauseMs", 0, 10000) / 1000.0
         self.preview_dir = preview_dir
         self.photo = None           # picture on the current screen
+        self.photo_full = False     # full-screen picture, centered
         self.photo_level = 1.0      # 0..1 brightness, for the fade-in
         self.last_photo = None
         self.text_left = self.margin
@@ -392,7 +404,8 @@ class Animator:
             ph = self.photo
             if self.photo_level < 1:
                 ph = Image.blend(Image.new("RGB", ph.size), ph, self.photo_level)
-            img.paste(ph, (0, (self.H - ph.height) // 2))
+            x = (self.W - ph.width) // 2 if self.photo_full else 0
+            img.paste(ph, (x, (self.H - ph.height) // 2))
         d = ImageDraw.Draw(img)
         for text, x, y, c, font in items:
             d.text((round(x), round(y)), text, font=font, fill=c)
@@ -407,7 +420,9 @@ class Animator:
     def play_page(self, page, page_no):
         lines = page["lines"]
         self.photo = page["image"]
-        self.text_left = self.margin + (self.photo.width + self.margin if self.photo else 0)
+        self.photo_full = page.get("full", False)
+        self.text_left = self.margin + (self.photo.width + self.margin
+                                        if self.photo is not None and not self.photo_full else 0)
         if self.photo is not None and self.photo is not self.last_photo:
             steps = 1 if self.preview_dir else int(0.6 * self.FPS)   # fade the picture in
             for st in range(1, steps + 1):
@@ -515,7 +530,11 @@ def main():
     anim = Animator(s, ov, args.preview)
     default_pic = int(num(s, "PictureSize", 0, 999, int)) or ov.height
 
-    def picture(name, size=None):
+    def picture(name, size=None, full=False):
+        if full:
+            # [image full]: fit the whole matrix (or `size` pixels tall), centered
+            h = max(8, min(size or ov.height, ov.height))
+            return load_picture(name, ov.width, h, args.images or IMAGES_DIR)
         # fits a square of `size` pixels: no taller than the matrix and no
         # wider than half of it, so there is always room for text beside it
         side = max(8, min(size or default_pic, ov.height))

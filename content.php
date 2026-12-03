@@ -26,7 +26,7 @@ $dedLayouts = array(
         <legend>Pictures</legend>
         <p class="text-body-secondary mb-2">Upload a photo, then put its tag on its own line in the text, for example:<br />
             <code>[image]Mom</code><br /><code>[center]Mary Smith</code><br /><code>[center]1945 - 2019</code><br />
-            Photos fit a square of the <i>Picture size</i> setting below. To size one photo on its own, use <code>[image size=40]Mom</code>.
+            Photos fit a square of the <i>Picture size</i> setting below. To size one photo on its own, use <code>[image size=40]Mom</code>. For a full-screen picture such as a logo banner, use <code>[image full]Banner</code> on its own line; it gets a screen to itself.
             Close-up head-and-shoulders pictures work best.</p>
         <div class="d-flex flex-wrap gap-2 align-items-center">
             <input type="file" id="dedicationImageFile" class="form-control w-auto mw-100" accept="image/jpeg,image/png,image/gif,image/webp,image/bmp">
