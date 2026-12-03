@@ -34,9 +34,9 @@ DEFAULTS = {
     "FontSize": "0",           # 0 = largest size that fits
     "LineSpacing": "1",
     "Margin": "2",
-    "Color1": "#ff0000",
-    "Color2": "#ffffff",
-    "Color3": "#00c800",
+    "Color1": "ff0000",
+    "Color2": "ffffff",
+    "Color3": "00c800",
     "CharDelayMs": "60",
     "ScrollMs": "350",
     "PagePauseSec": "5",
@@ -85,7 +85,7 @@ def num(s, key, lo, hi, cast=float):
 
 def color(value, fallback):
     m = re.fullmatch(r"#?([0-9a-fA-F]{6})", value.strip())
-    h = m.group(1) if m else fallback.lstrip("#")
+    h = m.group(1) if m else fallback
     return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
 
 
@@ -249,7 +249,7 @@ class Animator:
         self.max_lines = int(num(s, "MaxLines", 1, 10, int))
         spacing = int(num(s, "LineSpacing", 0, 20, int))
         self.margin = int(num(s, "Margin", 0, 50, int))
-        self.font = load_font(int(num(s, "FontSize", 0, 200, int)), self.H,
+        self.font = load_font(int(num(s, "FontSize", 0, 64, int)), self.H,
                               self.max_lines, spacing, self.anchor)
         self.L = line_h(self.font, spacing)
         self.colors = [color(s[k], DEFAULTS[k]) for k in ("Color1", "Color2", "Color3")]

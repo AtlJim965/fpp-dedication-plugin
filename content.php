@@ -1,4 +1,7 @@
 <?php
+// Note: for 'number' inputs, PrintSettingTextSaved() uses its maxlength and size
+// arguments as the input's max and min. Keep them in step with the clamps in
+// dedication.py. Color settings are stored as hex without '#' (FPP's color picker).
 $dedPlugin = 'fpp-dedication-plugin';
 $dedLayouts = array(
     'Block stays centered (bigger text)' => 'block',
@@ -29,29 +32,29 @@ $dedLayouts = array(
             <div class="col-12 col-md-8"><?php PrintSettingSelect('Layout', 'Anchor', 0, 0, 'block', $dedLayouts, $dedPlugin); ?></div>
 
             <div class="col-12 col-md-4">Lines per screen</div>
-            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('MaxLines', 0, 0, 2, 4, $dedPlugin, '3', '', '', 'number'); ?></div>
+            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('MaxLines', 0, 0, 10, 1, $dedPlugin, '3', '', '', 'number'); ?></div>
 
             <div class="col-12 col-md-4">Font size in pixels (0 = largest that fits)</div>
-            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('FontSize', 0, 0, 3, 4, $dedPlugin, '0', '', '', 'number'); ?></div>
+            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('FontSize', 0, 0, 64, 0, $dedPlugin, '0', '', '', 'number'); ?></div>
 
             <div class="col-12 col-md-4">Line colors (repeat in this order)</div>
             <div class="col-12 col-md-8 d-flex flex-wrap gap-2">
-                <?php PrintSettingTextSaved('Color1', 0, 0, 7, 7, $dedPlugin, '#ff0000', '', '', 'color'); ?>
-                <?php PrintSettingTextSaved('Color2', 0, 0, 7, 7, $dedPlugin, '#ffffff', '', '', 'color'); ?>
-                <?php PrintSettingTextSaved('Color3', 0, 0, 7, 7, $dedPlugin, '#00c800', '', '', 'color'); ?>
+                <?php PrintSettingTextSaved('Color1', 0, 0, 6, 6, $dedPlugin, 'ff0000', '', '', 'color'); ?>
+                <?php PrintSettingTextSaved('Color2', 0, 0, 6, 6, $dedPlugin, 'ffffff', '', '', 'color'); ?>
+                <?php PrintSettingTextSaved('Color3', 0, 0, 6, 6, $dedPlugin, '00c800', '', '', 'color'); ?>
             </div>
 
             <div class="col-12 col-md-4">Typing speed (ms per character)</div>
-            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('CharDelayMs', 0, 0, 4, 6, $dedPlugin, '60', '', '', 'number'); ?></div>
+            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('CharDelayMs', 0, 0, 2000, 0, $dedPlugin, '60', '', '', 'number', array('step' => 10)); ?></div>
 
             <div class="col-12 col-md-4">Slide-up time (ms)</div>
-            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('ScrollMs', 0, 0, 4, 6, $dedPlugin, '350', '', '', 'number'); ?></div>
+            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('ScrollMs', 0, 0, 5000, 0, $dedPlugin, '350', '', '', 'number', array('step' => 50)); ?></div>
 
             <div class="col-12 col-md-4">Reading pause (seconds)</div>
-            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('PagePauseSec', 0, 0, 3, 6, $dedPlugin, '5', '', '', 'number'); ?></div>
+            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('PagePauseSec', 0, 0, 120, 0, $dedPlugin, '5', '', '', 'number'); ?></div>
 
             <div class="col-12 col-md-4">Blank time between screens (ms)</div>
-            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('ClearPauseMs', 0, 0, 5, 6, $dedPlugin, '600', '', '', 'number'); ?></div>
+            <div class="col-12 col-md-8"><?php PrintSettingTextSaved('ClearPauseMs', 0, 0, 10000, 0, $dedPlugin, '600', '', '', 'number', array('step' => 100)); ?></div>
         </div>
     </fieldset>
 </div>
